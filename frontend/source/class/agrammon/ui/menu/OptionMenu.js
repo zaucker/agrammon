@@ -179,8 +179,8 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
         /**
          * Populate the model-version submenu.
          *
-         * @param versions {Array}  list of { label, url, version, title }
-         * @param activeVersion {String}  Model.version string of THIS process
+         * @param versions {Array}  list of model-version strings (e.g. "7.0.0")
+         * @param activeVersion {String}  active model version of THIS session
          */
         setVersions: function(versions, activeVersion) {
             this.__activeVersion = activeVersion;
@@ -193,9 +193,9 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
 
             for (var i = 0; i < versions.length; i++) {
                 var v = versions[i];
-                var btn = new qx.ui.menu.Button(v.guiVersion);
+                var btn = new qx.ui.menu.Button(v);
                 btn.setUserData('versionEntry', v);
-                if (v.version === activeVersion) {
+                if (v === activeVersion) {
                     // Can't switch to ourselves — make it visually obvious
                     // and unclickable.
                     btn.setEnabled(false);
@@ -206,25 +206,25 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
                 this.__versionMenu.add(btn);
                 // Stable qxObjectId per entry, keyed by the model version
                 // string (e.g. Menu/Options/Versions/6.5.2) for e2e tests.
-                this.__versionMenu.addOwnedQxObject(btn, v.version);
+                this.__versionMenu.addOwnedQxObject(btn, v);
             }
             this.__versionButton.show();
         },
 
         __onVersionPick: function(e) {
-            var entry = e.getTarget().getUserData('versionEntry');
-            if (!entry) return;
+            var version = e.getTarget().getUserData('versionEntry');
+            if (!version) return;
 
             var self = this;
-            if (this.__isOlder(entry.version, this.__activeVersion)) {
+            if (this.__isOlder(version, this.__activeVersion)) {
                 var prevActive = this.__activeVersion;
                 var dialog = new agrammon.ui.dialog.Confirm(
                     this.tr("Switch to older model version?"),
                     this.tr("You are switching from the current model version %1 to the older version %2. Inputs from %1 that did not exist yet in %2 will either be converted and displayed in orange, or in certain instances, hidden entirely. You find information about the changes between model versions in the documents “Information on the version of Agrammon” at https://agrammon.ch/en/downloads/",
-                            prevActive, entry.version),
+                            prevActive, version),
                     function () {
                         dialog.close();
-                        self.__applyVersion(entry);
+                        self.__applyVersion(version);
                     },
                     this,
                     false
@@ -232,7 +232,7 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
                 dialog.open();
             }
             else {
-                self.__applyVersion(entry);
+                self.__applyVersion(version);
             }
         },
 
@@ -242,9 +242,9 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
          * it. A single backend instance now serves all versions, so this
          * replaces the former navigation to a per-version backend URL.
          *
-         * @param entry {Map} the picked version entry ({ version, ... })
+         * @param version {String} the picked model-version string
          */
-        __applyVersion: function(entry) {
+        __applyVersion: function(version) {
             this.__rpc.callAsync(function(result, exc) {
                 if (exc) {
                     agrammon.ui.dialog.MsgBox.getInstance().error(
@@ -254,7 +254,7 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
                     return;
                 }
                 window.location.reload();
-            }, 'set_version', { version: entry.version });
+            }, 'set_version', { version: version });
         },
 
         /**

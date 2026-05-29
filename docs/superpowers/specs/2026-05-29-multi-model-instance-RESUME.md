@@ -98,9 +98,51 @@ list, the input form, reads, computed outputs, and is the promote target.
 
 Backend sanity also confirmed: anonymous `get_cfg` → `7.0.0` + versions list.
 
+## Config schema cleanup — DONE for single7.yaml only (2026-05-29)
+
+`etc/agrammon.single7.yaml` migrated to a slimmer schema; code made
+backward-compatible so legacy configs + the test suite stay green.
+- Dropped: `mojo_secret`, `Model:debugLevel` (dead — nothing reads debugLevel;
+  only `AGRAMMON_DEBUG` env is used), `GUI:version`, `Model:version`,
+  `Model:compatibleVersions` content (now `[]`), and the rich top-level
+  `Versions:` block.
+- New: `GUI.title` uses a `%VERSION%` placeholder (runtime-substituted with the
+  active version); `Model.versions` is a plain version-string list (lowercase);
+  `Model.compatibleVersions` reserved for legacy dataset tags with NO model dir.
+- Code: `Config` reads `versions` from `Model.versions` *or* legacy top-level
+  `Versions` (kept raw for `.versions`; new `version-ids` normalizes to
+  strings); `model-version` = `Model.version // newest(versions)`;
+  `gui-title($version)` substitutes `%VERSION%`. `Service!variant-for` derives
+  the compatible set per active version = `(versions ∪ compatibleVersions)`
+  **strictly older than active** (upward-only promote/relaxed-read);
+  `get_cfg` sends `versions` as strings + the version-substituted title;
+  `set_version` validates against `version-ids`. Frontend `OptionMenu`/
+  `MainMenu` consume the string list; per-version title override removed.
+- Verified: `config`, `service-version`, `webservice` (54, incl. the get-cfg
+  is-deeply), `dataset-promote`, `compare-service`, `sessionuser-version`,
+  `outputs-cache`, `routes-application` all green; `version-switch.spec.js`
+  green (now also asserts the title carries the active version).
+- **Not migrated** (still legacy schema): `etc/agrammon.single.yaml` (the
+  documented schema reference), the other `etc/agrammon.*.yaml`, and
+  `t/test-data/*.cfg*.yaml`. Roll the same change out there later.
+
 ## Next steps (not done)
 
-1. **Consistency follow-up**: symlinks are interim. The agreed direction is
+1. **TODO — promote-on-write semantics vs. enum aliasing.** Promotion re-tags
+   only (`ensure-version-match` does `UPDATE dataset_version = <active>`); it
+   does NOT rewrite stored input values, and it fires on the *first* write, not
+   when the dataset is fully resolved. So a dataset can be tagged e.g. `7.0.0`
+   while still holding unconfirmed older-version enum values (orange), which the
+   running model maps on the fly via the `.nhd` `accepts =` alias map
+   (`enumAliases`). This is only safe if those alias maps stay **cumulative**
+   across versions: if a future `8.0.0` only `accepts` `7.0.0` values, a dataset
+   promoted to `7.0.0` but still carrying unconfirmed `6.5.2`-native values
+   would become invalid/missing under `8.0.0` even though its tag says `7.0.0`.
+   Decide: (a) confirm/keep alias maps cumulative, and/or (b) gate promotion on
+   the dataset being fully resolved (all orange→green) instead of on first
+   write. Orthogonal to the config cleanup; current behavior unchanged.
+
+2. **Consistency follow-up**: symlinks are interim. The agreed direction is
    consistent version-named model directories — eventually rename
    `version6.5.2 → 6.5.2` etc. and update `runSingle*.sh` /
    `etc/agrammon.single*.yaml` CLI model args (currently `version7.0.0/End.nhd`).
@@ -112,8 +154,11 @@ Backend sanity also confirmed: anonymous `get_cfg` → `7.0.0` + versions list.
   `Cro::HTTP::Session::Pg` re-serializing on mutation (same path as `auth`).
   **Confirmed** by `version-switch.spec.js`: the selection survives the reload
   (the post-reload `get_cfg` reports 6.5.2 with nothing carried client-side).
-- **compatibleVersions direction**: `single7.yaml` declares `[6.5.2]` only.
-  Mutual compat (memory: two-instance setup had both directions) may be wanted
-  so reproduce works in both directions; confirm intended direction.
+- **compatibleVersions direction**: resolved by the cleanup — the compatible
+  set is now derived per active version as "configured versions older than
+  active" (upward-only). Switching to an older version does NOT let you open a
+  newer dataset (no surprise downgrade); opening an older dataset on a newer
+  active promotes it up. If mutual/both-direction compat is ever wanted, it
+  would be a deliberate change to `Service!compatible-for`.
 - `get-outputs-for-rest` still resolves its version via its own `child-secure`
   path rather than the registry — works, could be unified later.

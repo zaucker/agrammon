@@ -112,24 +112,16 @@ qx.Class.define('agrammon.ui.menu.MainMenu', {
         },
 
         /**
-         * Forward the Versions block to the OptionMenu (which owns the
-         * "Set model version ..." submenu) and override the page title
-         * from the matching entry, if any.
+         * Forward the available model versions to the OptionMenu (which owns
+         * the "Set model version ..." submenu). The page title is set
+         * separately from get_cfg's `title` (already resolved for the active
+         * version), so nothing to override here.
          *
-         * @param versions {Array}  list of { label, url, version, title }
-         * @param activeVersion {String}  Model.version string of THIS process
+         * @param versions {Array}  list of model-version strings
+         * @param activeVersion {String}  active model version of THIS session
          */
         setVersions: function(versions, activeVersion) {
             this.__optionMenu.setVersions(versions, activeVersion);
-
-            if (versions && versions.length) {
-                for (var i = 0; i < versions.length; i++) {
-                    if (versions[i].version === activeVersion && versions[i].title) {
-                        this.setTitle(versions[i].title, activeVersion);
-                        break;
-                    }
-                }
-            }
         },
 
         __enableEdit: function(msg) {

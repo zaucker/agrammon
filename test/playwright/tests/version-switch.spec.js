@@ -21,6 +21,11 @@ const versionEntry = v => qi(`Menu/Options/Versions/${v}`);
 const activeVersion = page =>
     page.evaluate(() => agrammon.Info.getInstance().getVersion());
 
+// The English GUI title, which the backend builds from GUI.title with the
+// %VERSION% placeholder replaced by the active model version.
+const activeTitleEn = page =>
+    page.evaluate(() => agrammon.Info.getInstance().getTitle().en);
+
 async function openVersionMenu(page) {
     await page.click(qi('Menu/OptionsButton'));
     await expect(page.locator(qi('Menu/Options'))).toBeVisible();
@@ -32,8 +37,10 @@ async function openVersionMenu(page) {
 test('switch model version 7.0.0 -> 6.5.2 and persist across reload', async ({ page }) => {
     await login(page);
 
-    // Baseline: this instance starts on the newest version.
+    // Baseline: this instance starts on the newest version, and the title
+    // carries that version (GUI.title %VERSION% substitution).
     await expect.poll(() => activeVersion(page)).toBe(ACTIVE);
+    expect(await activeTitleEn(page)).toContain(ACTIVE);
 
     // Get the menubar clear of the (modal) auto-opened Datasets window.
     await closeDatasets(page);
@@ -58,6 +65,8 @@ test('switch model version 7.0.0 -> 6.5.2 and persist across reload', async ({ p
     // The selection survived the reload: it can only have come from the
     // server-side session, since nothing client-side carried it over.
     await expect.poll(() => activeVersion(page)).toBe(TARGET);
+    // ...and the title now carries the switched-to version.
+    expect(await activeTitleEn(page)).toContain(TARGET);
 
     // Clear the (modal) Datasets window again so its blocker stops
     // intercepting menubar clicks.

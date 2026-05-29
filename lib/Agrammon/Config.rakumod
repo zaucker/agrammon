@@ -19,7 +19,11 @@ class Agrammon::Config {
         %!database     = $config<Database>;
         %!gui          = $config<GUI>;
         %!model        = $config<Model>;
-        @!versions     = ($config<Versions> // ()).list;
+        # New schema: Model.versions (a plain version-string list). Legacy
+        # schema: a top-level Versions block (rich entries with version/
+        # guiVersion/url/title). Kept raw here; `version-ids` normalizes both
+        # to a list of version strings.
+        @!versions     = (%!model<versions> // $config<Versions> // ()).list;
         %!translations = self!get-translations;
         $!base-url     = $config<GUI><baseUrl>;
     }
@@ -36,15 +40,20 @@ class Agrammon::Config {
         %!gui<variant>;
     }
 
-    method gui-title {
-        %!gui<title>;
+    # The GUI title hash ({de,en,fr,...}). Any `%VERSION%` placeholder is
+    # replaced with $version (defaults to the deployment's default version).
+    # Legacy titles with the version baked in contain no placeholder, so the
+    # substitution is a no-op for them.
+    method gui-title($version = self.model-version) {
+        my %title = %!gui<title> // return %!gui<title>;
+        my $v = $version // '';
+        return %( %title.map({ .key => .value.subst('%VERSION%', $v, :g) }) );
     }
 
-    # User-visible short version label (e.g. '7.0'). Distinct from
-    # Model.version (internal identifier). Optional; falls through to
-    # Model.version when not set so existing deployments keep working.
+    # User-visible short version label (e.g. '7.0'). Optional legacy override;
+    # falls through to the deployment default version when not set.
     method gui-version {
-        %!gui<version> // %!model<version>;
+        %!gui<version> // self.model-version;
     }
 
     method model-variant {
@@ -55,8 +64,21 @@ class Agrammon::Config {
         %!model<top>;
     }
 
+    # The deployment's default (and DB-tagging) version. Explicit Model.version
+    # wins (legacy schema); otherwise it's the newest of Model.versions.
     method model-version {
-        %!model<version>;
+        %!model<version> // self.newest-version;
+    }
+
+    # Configured switchable versions normalized to plain version strings,
+    # accepting both the new (string) and legacy (rich hash) entry shapes.
+    method version-ids {
+        @!versions.map({ $_ ~~ Associative ?? .<version> !! $_ }).grep(*.defined).Array;
+    }
+
+    # Newest configured version (by semantic-version ordering), or Nil if none.
+    method newest-version {
+        self.version-ids.sort({ Version.new(~$^a) <=> Version.new(~$^b) }).tail;
     }
 
     # Other Model.version strings this deployment accepts as data-
@@ -74,7 +96,7 @@ class Agrammon::Config {
         # written by this deployment are recognized as belonging to it.
         # Was Database.version historically — see CHANGELOG.
         %(
-            version             => %!model<version>,
+            version             => self.model-version,
             gui                 => %!gui<variant>,
             model               => %!model<variant>,
             compatible-versions => self.model-compatible-versions,

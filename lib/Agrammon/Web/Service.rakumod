@@ -69,11 +69,27 @@ class Agrammon::Web::Service {
     }
 
     #| agrammon-variant for this user's active version. Identical to the
-    #| deployment default when no version is selected.
+    #| deployment default when no version is selected. The compatible set is
+    #| the configured switchable + legacy versions that are strictly older
+    #| than the active version (relaxed reads + promote-on-write are upward
+    #| only).
     method !variant-for(Agrammon::Web::SessionUser $user) {
+        my $active = self!active-version($user);
         my %variant = $!cfg.agrammon-variant;
-        %variant<version> = self!active-version($user);
+        %variant<version>             = $active;
+        %variant<compatible-versions> = self!compatible-for($active);
         return %variant;
+    }
+
+    #| Versions whose datasets this instance accepts while $active is the
+    #| working version: the loadable versions plus extra legacy tags
+    #| (compatibleVersions), restricted to those strictly older than $active.
+    method !compatible-for(Str $active --> List) {
+        my $a = Version.new(~$active);
+        return ($!cfg.version-ids.Slip, $!cfg.model-compatible-versions.Slip)
+            .flat.unique
+            .grep({ Version.new(~$_) < $a })
+            .list;
     }
 
     method !model-for(Agrammon::Web::SessionUser $user --> Agrammon::Model) {
@@ -90,16 +106,17 @@ class Agrammon::Web::Service {
     method get-cfg(Agrammon::Web::SessionUser $user?) {
         my %gui   = $!cfg.gui;
         my %model = $!cfg.model;
+        my $version = $user.defined ?? self!active-version($user) !! $!cfg.model-version;
         my %cfg = (
             guiVariant   => %gui<variant>,
             modelVariant => %model<variant>,
-            title        => %gui<title>,
+            title        => $!cfg.gui-title($version),
             variant      => %model<variant>,
-            version      => ($user.defined ?? self!active-version($user) !! %model<version>),
+            version      => $version,
             guiVersion   => $!cfg.gui-version,
             submission   => %gui<submission>,
             baseUrl      => %gui<baseUrl>,
-            versions     => $!cfg.versions,
+            versions     => $!cfg.version-ids,
         );
         return %cfg;
     }
@@ -108,7 +125,7 @@ class Agrammon::Web::Service {
     #| switching. Validated against the configured versions; persisted in the
     #| session. Returns the active version actually in effect.
     method set-version(Agrammon::Web::SessionUser $user, Str $version --> Str) {
-        my @available = ($!cfg.model-version, |$!cfg.versions.map(*<version>)).grep(*.defined);
+        my @available = ($!cfg.model-version, |$!cfg.version-ids).grep(*.defined);
         die "Unknown model version '$version'" unless $version (elem) @available;
         $user.set-working-version($version);
         return self!active-version($user);

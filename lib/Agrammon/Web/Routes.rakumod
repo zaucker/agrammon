@@ -414,7 +414,7 @@ sub frontend-api-routes (Str $schema, $ws) {
         }
         operation 'getInputVariables', -> LoggedIn $user {
             request-body -> ( :datasetName($dataset-name)! ) {
-                my %data = $ws.get-input-variables;
+                my %data = $ws.get-input-variables($user);
                 %data<datasetName> = $dataset-name;
                 content 'application/json', %data;
                 CATCH {

@@ -7,7 +7,7 @@ use Test;
 
     my $calculated;
     my $fake-output = Agrammon::Outputs.new;
-    my $result = $cache.get-or-calculate('user1', 'dataset1', -> {
+    my $result = $cache.get-or-calculate('user1', 'dataset1', '7.0.0', -> {
         $calculated = True;
         $fake-output
     });
@@ -15,32 +15,50 @@ use Test;
     ok $result === $fake-output, 'Got calculated result back';
 
     $calculated = False;
-    $result = $cache.get-or-calculate('user1', 'dataset1', -> {
+    $result = $cache.get-or-calculate('user1', 'dataset1', '7.0.0', -> {
         $calculated = True;
         $fake-output
     });
     nok $calculated, 'Cache was used on second lookup';
     ok $result === $fake-output, 'Got previously calculated result back';
 
+    # Same dataset, different active version: must recalculate, not reuse.
+    $calculated = False;
+    my $other-version-output = Agrammon::Outputs.new;
+    $result = $cache.get-or-calculate('user1', 'dataset1', '6.5.2', -> {
+        $calculated = True;
+        $other-version-output
+    });
+    ok $calculated, 'Different version recalculates';
+    ok $result === $other-version-output, 'Got the version-specific result';
+
     lives-ok { $cache.invalidate('user1', 'dataset2') },
         'Can invalidate an entry that is not in the cache';
     $calculated = False;
-    $result = $cache.get-or-calculate('user1', 'dataset1', -> {
+    $result = $cache.get-or-calculate('user1', 'dataset1', '7.0.0', -> {
         $calculated = True;
         $fake-output
     });
     nok $calculated, 'Entry was not wrongly invalidated';
 
+    # Invalidation clears every version for that (user, dataset).
     lives-ok { $cache.invalidate('user1', 'dataset1') },
             'Can invalidate an entry that is really in the cache';
     $calculated = False;
     my $new-fake-output = Agrammon::Outputs.new;
-    $result = $cache.get-or-calculate('user1', 'dataset1', -> {
+    $result = $cache.get-or-calculate('user1', 'dataset1', '7.0.0', -> {
         $calculated = True;
         $new-fake-output
     });
     ok $calculated, 'Lookup after invalidation calculates again';
     ok $result === $new-fake-output, 'Got newly calculated result back';
+
+    $calculated = False;
+    $result = $cache.get-or-calculate('user1', 'dataset1', '6.5.2', -> {
+        $calculated = True;
+        Agrammon::Outputs.new
+    });
+    ok $calculated, 'Other version was also invalidated for that dataset';
 }
 
 done-testing;

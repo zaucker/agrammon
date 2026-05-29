@@ -60,6 +60,30 @@ class Agrammon::Web::Service {
         return $dir.IO.add($file).e ?? load-technical($dir, $file) !! %();
     }
 
+    #| The version the user is currently working in: their selected version,
+    #| or the deployment default (newest) when none is chosen. This single
+    #| "active version" drives dataset reads/writes, the input form, output
+    #| computation, and the promote-on-write target.
+    method !active-version(Agrammon::Web::SessionUser $user --> Str) {
+        $user.working-version // $!cfg.model-version
+    }
+
+    #| agrammon-variant for this user's active version. Identical to the
+    #| deployment default when no version is selected.
+    method !variant-for(Agrammon::Web::SessionUser $user) {
+        my %variant = $!cfg.agrammon-variant;
+        %variant<version> = self!active-version($user);
+        return %variant;
+    }
+
+    method !model-for(Agrammon::Web::SessionUser $user --> Agrammon::Model) {
+        self!model-registry.model-for(self!active-version($user));
+    }
+
+    method !ui-web-for(Agrammon::Web::SessionUser $user --> Agrammon::UI::Web) {
+        self!model-registry.ui-web-for(self!active-version($user));
+    }
+
     #| return config hash as expected by Web GUI
     method get-cfg() {
         my %gui   = $!cfg.gui;
@@ -81,12 +105,12 @@ class Agrammon::Web::Service {
     #| return list of datasets as expected by Web GUI
     method get-datasets(Agrammon::Web::SessionUser $user) {
         return Agrammon::DB::Datasets.new(
-            :$user, :agrammon-variant($!cfg.agrammon-variant)
+            :$user, :agrammon-variant(self!variant-for($user))
         ).load.list;
     }
 
     method delete-datasets(Agrammon::Web::SessionUser $user, @datasets) {
-        return Agrammon::DB::Datasets.new(:$user, :agrammon-variant($!cfg.agrammon-variant)).delete(@datasets);
+        return Agrammon::DB::Datasets.new(:$user, :agrammon-variant(self!variant-for($user))).delete(@datasets);
     }
 
     #| return list of datasets as expected by Web GUI
@@ -96,7 +120,7 @@ class Agrammon::Web::Service {
 
         my %lx      = $!cfg.translations{$language};
         my $sent    = Agrammon::DB::Datasets.new(
-            :$user, :agrammon-variant($!cfg.agrammon-variant)
+            :$user, :agrammon-variant(self!variant-for($user))
         ).send(@datasets, $recipient)<sent>;
 
         # set in t/webservice.t to avoid sending email
@@ -118,7 +142,7 @@ class Agrammon::Web::Service {
     method load-dataset(Agrammon::Web::SessionUser $user, Str $name) {
         my @data = Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :$name
         ).load.data;
         return @data;
@@ -127,7 +151,7 @@ class Agrammon::Web::Service {
     method create-dataset(Agrammon::Web::SessionUser $user, Str $name) {
         return Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :$name
         ).create.name;
     }
@@ -137,14 +161,14 @@ class Agrammon::Web::Service {
                          Str $old-dataset, Str $new-dataset --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant)
+            :agrammon-variant(self!variant-for($user))
         ).clone(:$current-username, :$new-username, :$old-dataset, :$new-dataset);
     }
 
     method rename-dataset(Agrammon::Web::SessionUser $user, Str $old, Str $new --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($old)
         ).rename($new);
     }
@@ -183,7 +207,7 @@ class Agrammon::Web::Service {
     method store-dataset-comment(Agrammon::Web::SessionUser $user, Str $name, $comment) {
         return Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :$name
         ).store-comment($comment);
     }
@@ -207,36 +231,41 @@ class Agrammon::Web::Service {
     method set-tag(Agrammon::Web::SessionUser $user, @datasets, Str $tag-name --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
         ).set-tag(@datasets, $tag-name);
     }
 
     method remove-tag(Agrammon::Web::SessionUser $user, @datasets, Str $tag-name --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
         ).remove-tag(@datasets, $tag-name);
     }
 
-    method get-input-variables {
-        return $!ui-web.get-input-variables;
+    method get-input-variables(Agrammon::Web::SessionUser $user?) {
+        my $ui-web = $user.defined ?? self!ui-web-for($user) !! $!ui-web;
+        return $ui-web.get-input-variables;
     }
 
-    method !get-inputs($user, $dataset-name) {
+    method !get-inputs(Agrammon::Web::SessionUser $user, $dataset-name) {
+        my $model     = self!model-for($user);
+        my %technical = self!technical-for(self!active-version($user), Str);
         my $input-dist = Agrammon::DataSource::DB.new.read($user.username, $dataset-name,
-                $!cfg.agrammon-variant);
-        $input-dist.apply-defaults($!model, %!technical-parameters);
-        $input-dist.to-inputs($!model.distribution-map)
+                self!variant-for($user));
+        $input-dist.apply-defaults($model, %technical);
+        $input-dist.to-inputs($model.distribution-map)
     }
 
     method !get-outputs(Agrammon::Web::SessionUser $user, Str $dataset-name) {
+        my $model     = self!model-for($user);
+        my %technical = self!technical-for(self!active-version($user), Str);
         my $input = self!get-inputs($user, $dataset-name);
-        my @validation-errors = validation-errors($!model, $input);
-        my $results = $!outputs-cache.get-or-calculate: $user.username, $dataset-name, -> {
+        my @validation-errors = validation-errors($model, $input);
+        my $results = $!outputs-cache.get-or-calculate: $user.username, $dataset-name, self!active-version($user), -> {
             timed "$dataset-name", {
-                $!model.run:
+                $model.run:
                         :$input,
-                        technical => %!technical-parameters;
+                        :%technical;
             }
         };
 
@@ -444,7 +473,7 @@ class Agrammon::Web::Service {
 	    # TODO: deal with validation errors in frontend; needs translations
         }
         # TODO: get with-filters from frontend
-        my %gui-output = output-for-gui($!model, $results, :include-filters);
+        my %gui-output = output-for-gui(self!model-for($user), $results, :include-filters);
         note '**** with-filters for get-output-variables() not yet completely implemented';
         return %gui-output;
     }
@@ -456,7 +485,7 @@ class Agrammon::Web::Service {
 
         my $inputs  = self!get-inputs($user, $dataset-name);
         my $outputs = self!get-outputs($user, $dataset-name)<results>;
-        my $reports = self.get-input-variables<reports>;
+        my $reports = self.get-input-variables($user)<reports>;
 
         my $type = $reports[$report-selected]<type> // '';
         my $with-filters = $type eq 'reportDetailed';
@@ -466,7 +495,7 @@ class Agrammon::Web::Service {
             $!cfg,
             $user,
             $dataset-name,
-            $!model, $outputs, $inputs, $reports,
+            self!model-for($user), $outputs, $inputs, $reports,
             $language, $report-selected,
             $with-filters, $all-filters
         );
@@ -497,7 +526,7 @@ class Agrammon::Web::Service {
 
         my $inputs  = self!get-inputs($user, $dataset-name);
         my $outputs = self!get-outputs($user, $dataset-name)<results>;
-        my $reports = self.get-input-variables<reports>;
+        my $reports = self.get-input-variables($user)<reports>;
 
         my $type = $reports[$report-selected]<type> // '';
         my $with-filters = $type eq 'reportDetailed';
@@ -507,7 +536,7 @@ class Agrammon::Web::Service {
             $!cfg,
             $user,
             $dataset-name,
-            $!model, $outputs, $inputs, $reports,
+            self!model-for($user), $outputs, $inputs, $reports,
             $language, $report-selected,
             $with-filters, $all-filters, :%submission
        );
@@ -594,7 +623,7 @@ class Agrammon::Web::Service {
     method store-data(Agrammon::Web::SessionUser $user, $dataset-name, $variable, $value, @branches?, @options?, $row? --> Nil) {
         my $ds = Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset-name)
         );
         $ds.store-input($variable, $value, @branches, @options);
@@ -605,7 +634,7 @@ class Agrammon::Web::Service {
     method store-input-comment(Agrammon::Web::SessionUser $user, $dataset, $variable, $comment --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset)
         ).store-input-comment($variable, $comment);
     }
@@ -613,7 +642,7 @@ class Agrammon::Web::Service {
     method delete-instance(Agrammon::Web::SessionUser $user, $dataset-name, $variable-pattern, $instance --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset-name)
         ).delete-instance($variable-pattern, $instance);
         $!outputs-cache.invalidate($user.username, $dataset-name);
@@ -622,7 +651,7 @@ class Agrammon::Web::Service {
     method delete-dataset-variables(Agrammon::Web::SessionUser $user, Str $dataset-name, @variables --> Int) {
         my $deleted = Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset-name)
         ).delete-variables(@variables);
         $!outputs-cache.invalidate($user.username, $dataset-name) if $deleted;
@@ -632,7 +661,7 @@ class Agrammon::Web::Service {
     method load-branch-data(Agrammon::Web::SessionUser $user, Str $name, %data) {
         return Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :$name
         ).lookup.load-branch-data(%data<vars>, %data<instance>);
     }
@@ -640,7 +669,7 @@ class Agrammon::Web::Service {
     method store-branch-data(Agrammon::Web::SessionUser $user, Str $name, %data) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :$name
         ).lookup.store-branch-data(%data<vars>, %data<instance>, %data<options>, %data<data>);
         $!outputs-cache.invalidate($user.username, $name);
@@ -649,7 +678,7 @@ class Agrammon::Web::Service {
     method rename-instance(Agrammon::Web::SessionUser $user, Str $dataset-name, Str $old-instance, Str $new-instance, Str $variable-pattern --> Nil) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset-name)
         ).rename-instance($old-instance, $new-instance, $variable-pattern);
     }
@@ -657,7 +686,7 @@ class Agrammon::Web::Service {
     method order-instances(Agrammon::Web::SessionUser $user, Str $dataset-name, @instances) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset-name)
         ).order-instances(@instances);
     }
@@ -665,7 +694,7 @@ class Agrammon::Web::Service {
     method upload-dataset(Agrammon::Web::SessionUser $user, Str $dataset-name, $content, $comment) {
         Agrammon::DB::Dataset.new(
             :$user,
-            :agrammon-variant($!cfg.agrammon-variant),
+            :agrammon-variant(self!variant-for($user)),
             :name($dataset-name),
             :$comment
         ).create.upload-data($content);

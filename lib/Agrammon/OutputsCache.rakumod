@@ -21,6 +21,7 @@ class Agrammon::OutputsCache {
         my class Entry {
             has Str $.user is required;
             has Str $.dataset is required;
+            has Str $.version is required;
             has Agrammon::Outputs $.outputs is required;
         }
 
@@ -29,20 +30,20 @@ class Agrammon::OutputsCache {
         #| O(n) lookup is fine.
         has Entry @!entries;
 
-        method find(Str $user, Str $dataset) {
-            @!entries.first({ .user eq $user && .dataset eq $dataset })
+        method find(Str $user, Str $dataset, Str $version) {
+            @!entries.first({ .user eq $user && .dataset eq $dataset && .version eq $version })
         }
 
-        method add(Str $user, Str $dataset, Agrammon::Outputs $outputs --> Nil) {
+        method add(Str $user, Str $dataset, Str $version, Agrammon::Outputs $outputs --> Nil) {
             # Re-check, as two things may both calculate.
-            unless self.find($user, $dataset) {
+            unless self.find($user, $dataset, $version) {
                 # Discard least recently used if full.
                 if @!entries.elems >= MAX-DATASETS {
                     @!entries.shift;
                 }
 
                 # Add entry.
-                my $entry = Entry.new(:$user, :$dataset, :$outputs);
+                my $entry = Entry.new(:$user, :$dataset, :$version, :$outputs);
                 @!entries.push: $entry;
 
                 # Set up invalidation; we do this on the exact entry,
@@ -54,6 +55,8 @@ class Agrammon::OutputsCache {
             }
         }
 
+        # Invalidation is per (user, dataset) across all versions: editing a
+        # dataset must drop every version's cached outputs for it.
         multi method invalidate(Str $user, Str $dataset --> Nil) {
             @!entries .= grep: { not .user eq $user && .dataset eq $dataset }
         }
@@ -66,17 +69,17 @@ class Agrammon::OutputsCache {
     #| The cache storage.
     has Cache $!storage .= new;
 
-    method get-or-calculate(Str $user, Str $dataset, &calculate --> Agrammon::Outputs) {
-        with $!storage.find($user, $dataset) {
+    method get-or-calculate(Str $user, Str $dataset, Str $version, &calculate --> Agrammon::Outputs) {
+        with $!storage.find($user, $dataset, $version) {
             # Cache hit, we're good.
-            note "Found " ~ .outputs.elems ~ " outputs for user=$user, dataset=$dataset in cache";
+            note "Found " ~ .outputs.elems ~ " outputs for user=$user, dataset=$dataset, version=$version in cache";
             return .outputs;
         }
         else {
             # Calculate, then add the results to the cache.
             my $outputs = calculate();
-            note "Got " ~ .outputs.elems ~ " outputs for user=$user, dataset=$dataset from calculate()";
-            $!storage.add($user, $dataset, $outputs);
+            note "Got " ~ $outputs.elems ~ " outputs for user=$user, dataset=$dataset, version=$version from calculate()";
+            $!storage.add($user, $dataset, $version, $outputs);
             return $outputs;
         }
     }

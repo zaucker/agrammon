@@ -1,0 +1,125 @@
+use v6;
+use Agrammon::Inputs;
+use Agrammon::Model;
+use Agrammon::Outputs;
+use Agrammon::OutputFormatter::Compare;
+use JSON::Fast;
+use Test;
+
+plan 4;
+
+sub row(@diff, $key) { @diff.first(*.<key> eq $key) }
+
+subtest 'Compare two model versions on the same inputs' => {
+    my $path-a = $*PROGRAM.parent.add('test-data/Models/run-test-multi');
+    my $path-b = $*PROGRAM.parent.add('test-data/Models/run-test-multi-v2');
+
+    my $model-a = Agrammon::Model.new(:path($path-a)); $model-a.load('Test');
+    my $model-b = Agrammon::Model.new(:path($path-b)); $model-b.load('Test');
+
+    # v2 differs only in Tech(final_multiply): 100 -> 200, which changes the
+    # top-level `result` but leaves every per-instance `sub_result` identical.
+    sub build-input {
+        my $input = Agrammon::Inputs.new;
+        $input.add-multi-input('Test::SubModule', 'Monkey A', '', 'monkeys', 42);
+        $input.add-multi-input('Test::SubModule', 'Monkey B', '', 'monkeys', 15);
+        $input.add-multi-input('Test::SubModule', 'Monkey C', '', 'monkeys', 98);
+        $input.add-single-input('Test', 'final_add', 10);
+        $input;
+    }
+
+    my $out-a = $model-a.run(:input(build-input));
+    my $out-b = $model-b.run(:input(build-input));
+
+    my @diff = compare-outputs($out-a, $out-b);
+
+    is @diff.elems, 4, 'One comparison row per output (3 sub_result + 1 result)';
+
+    given row(@diff, 'Test::result') -> $r {
+        ok $r, 'Has a row for Test::result';
+        is $r<value-a>, 310010, 'result value in version A';
+        is $r<value-b>, 620010, 'result value in version B';
+        is $r<delta>,   310000, 'result delta is B - A';
+        is $r<status>,  'changed', 'result is flagged changed';
+    }
+
+    given row(@diff, 'Test::SubModule[Monkey A]::sub_result') -> $r {
+        ok $r, 'Has a row for Monkey A sub_result';
+        is $r<value-a>, 840, 'Monkey A sub_result in A';
+        is $r<value-b>, 840, 'Monkey A sub_result in B';
+        is $r<delta>,   0,   'Monkey A sub_result delta is 0';
+        is $r<status>,  'same', 'Monkey A sub_result is unchanged';
+    }
+}
+
+subtest 'Status matrix on hand-built outputs' => {
+    my $a = Agrammon::Outputs.new;
+    $a.add-output('M', 'same',    5);
+    $a.add-output('M', 'changed', 10);
+    $a.add-output('M', 'onlyA',   1);
+
+    my $b = Agrammon::Outputs.new;
+    $b.add-output('M', 'same',    5);
+    $b.add-output('M', 'changed', 20);
+    $b.add-output('M', 'onlyB',   2);
+
+    my @diff = compare-outputs($a, $b);
+
+    is @diff.elems, 4, 'Union of keys across both sides';
+
+    given row(@diff, 'M::same') -> $r {
+        is $r<status>, 'same', 'equal value -> same';
+        is $r<delta>,  0,      'equal value -> delta 0';
+    }
+    given row(@diff, 'M::changed') -> $r {
+        is $r<status>,  'changed', 'differing value -> changed';
+        is $r<value-a>, 10, 'value-a captured';
+        is $r<value-b>, 20, 'value-b captured';
+        is $r<delta>,   10, 'delta is B - A';
+    }
+    given row(@diff, 'M::onlyA') -> $r {
+        is $r<status>,  'only-a', 'present only in A -> only-a';
+        is $r<value-a>, 1, 'value-a captured';
+        nok $r<value-b>.defined, 'value-b undefined';
+    }
+    given row(@diff, 'M::onlyB') -> $r {
+        is $r<status>,  'only-b', 'present only in B -> only-b';
+        nok $r<value-a>.defined, 'value-a undefined';
+        is $r<value-b>, 2, 'value-b captured';
+    }
+}
+
+my @sample =
+    %( :key('Test::result'),                          :value-a(310010), :value-b(620010), :delta(310000), :status('changed') ),
+    %( :key('Test::SubModule[Monkey A]::sub_result'), :value-a(840),    :value-b(840),    :delta(0),      :status('same') ),
+    %( :key('Test::dropped'),                         :value-a(7),      :value-b(Nil),    :delta(Nil),    :status('only-a') );
+
+subtest 'Serialize comparison as JSON' => {
+    my $json = compare-as-json(@sample, version-a => '6.5.2', version-b => '7.0.0');
+    my %got = from-json($json);
+
+    is %got<versionA>, '6.5.2', 'versionA in metadata';
+    is %got<versionB>, '7.0.0', 'versionB in metadata';
+    is %got<comparison>.elems, 3, 'one entry per comparison row';
+
+    my $r = %got<comparison>.first(*.<key> eq 'Test::result');
+    is $r<valueA>, 310010, 'valueA carried';
+    is $r<valueB>, 620010, 'valueB carried';
+    is $r<delta>,  310000, 'delta carried';
+    is $r<status>, 'changed', 'status carried';
+
+    my $d = %got<comparison>.first(*.<key> eq 'Test::dropped');
+    nok $d<valueB>.defined, 'only-a row has null valueB';
+}
+
+subtest 'Serialize comparison as CSV' => {
+    my $csv = compare-as-csv(@sample, version-a => '6.5.2', version-b => '7.0.0');
+    my @lines = $csv.lines;
+
+    is @lines[0], 'key;valueA;valueB;delta;status', 'header row';
+    ok @lines.first(* eq 'Test::result;310010;620010;310000;changed'),
+        'changed row formatted with semicolons';
+    is @lines.elems, 4, 'header + 3 data rows';
+}
+
+done-testing;

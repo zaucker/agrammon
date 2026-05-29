@@ -26,13 +26,25 @@ class Agrammon::DataSource::DB does Agrammon::DB {
 
     # TODO: remove ignore condition after DB cleanup
     method read($user, Str $dataset, %variant) {
+        # Read is non-destructive and version-relaxed: a dataset stored at a
+        # compatible version is found without promoting it (promotion happens
+        # on write). Mirrors Agrammon::DB::Dataset.load.
+        my @versions = (%variant<version>, |(%variant<compatible-versions> // ()).list);
         self.with-db: -> $db {
-            my $results = $db.query(q:to/STATEMENT/, $user, $dataset, %variant<version>, %variant<gui>, %variant<model>);
+            my $results = $db.query(q:to/STATEMENT/, $user, $dataset, @versions, %variant<gui>, %variant<model>);
                 SELECT data_var, data_val, data_instance,
                        branches_data, branches_options,
                        data_comment
                 FROM data_new LEFT JOIN branches ON (data_id=branches_var)
-                WHERE data_dataset=dataset_name2id($1,$2,$3,$4,$5)
+                WHERE data_dataset = (
+                        SELECT dataset_id FROM dataset
+                         WHERE dataset_pers         = pers_email2id($1)
+                           AND dataset_name         = $2
+                           AND dataset_version      = ANY($3)
+                           AND dataset_guivariant   = $4
+                           AND dataset_modelvariant = $5
+                         LIMIT 1
+                    )
                     AND data_var not like '%ignore'
                 ORDER BY data_instance, branches_var, data_var, data_val
             STATEMENT

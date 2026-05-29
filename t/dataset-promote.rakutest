@@ -1,0 +1,89 @@
+use v6;
+use Agrammon::Config;
+use Agrammon::DB::Dataset;
+use Agrammon::DB::User;
+use Agrammon::Web::SessionUser;
+use DB::Pg;
+use Test;
+
+use lib 't/lib';
+use AgrammonTest;
+
+# Promote-on-write semantics (single active version, Model 2):
+#   * opening/reading a dataset stored at a *compatible* version must NOT
+#     re-tag it (non-destructive — supports reproduce/view),
+#   * the first data-row write promotes it to the active version,
+#   * which is idempotent (once per dataset per active version).
+
+plan 1;
+
+if %*ENV<AGRAMMON_UNIT_TEST> {
+    skip-rest 'Not a unit test';
+    exit;
+}
+
+my $cfg-file = %*ENV<AGRAMMON_CFG> // 't/test-data/agrammon.cfg.yaml';
+my $*AGRAMMON-DB-CONNECTION;
+
+my $cfg = Agrammon::Config.new;
+$cfg.load($cfg-file);
+$*AGRAMMON-DB-CONNECTION = DB::Pg.new(conninfo => $cfg.db-conninfo);
+
+# Active version 6.0 (the test deployment), with 7.0 declared compatible so a
+# dataset stored at 7.0 is reachable and gets promoted down to 6.0 on write.
+my $active = '6.0';
+my $compat = '7.0';
+my %variant = (
+    version             => $active,
+    gui                 => 'Single',
+    model               => 'Base',
+    compatible-versions => [$compat],
+);
+
+sub dataset-version($db, $name, $username) {
+    $db.query(
+        q:to/SQL/, $name, $username).value;
+        SELECT dataset_version FROM dataset
+         WHERE dataset_name = $1 AND dataset_pers = pers_email2id($2)
+        SQL
+}
+
+transactionally -> $db {
+    subtest 'promote-on-write, non-destructive read' => {
+        my $username = 'agpromote';
+        my $u = Agrammon::DB::User.new(
+            :$username, :firstname<P>, :lastname<W>, :organisation<O>, :password<PW123456>);
+        my $key = $u.create-account('admin');
+        $u.activate-account($key);
+
+        my $user = Agrammon::Web::SessionUser.new(:$username).load;
+
+        # Create a dataset (stored at the active version 6.0) with one row.
+        my $ds = Agrammon::DB::Dataset.new(:$user, :agrammon-variant(%variant), :name<PromoteTest>);
+        $ds.create;
+        $ds.store-input('Test::Module::a_var', '1');
+        is dataset-version($db, 'PromoteTest', $username), $active, 'created at the active version';
+
+        # Simulate a dataset that actually belongs to the compatible version.
+        $db.query(
+            'UPDATE dataset SET dataset_version=$1 WHERE dataset_name=$2 AND dataset_pers=pers_email2id($3)',
+            $compat, 'PromoteTest', $username);
+        is dataset-version($db, 'PromoteTest', $username), $compat, 'now tagged at the compatible version';
+
+        # Opening it under the active version finds it but does NOT promote.
+        my $reopened = Agrammon::DB::Dataset.new(:$user, :agrammon-variant(%variant), :name<PromoteTest>);
+        $reopened.load;
+        ok $reopened.data.elems > 0, 'relaxed load finds the compat-version dataset';
+        is dataset-version($db, 'PromoteTest', $username), $compat, 'read is non-destructive (still compat version)';
+
+        # Writing a data row promotes it to the active version.
+        $reopened.store-input('Test::Module::a_var', '2');
+        is dataset-version($db, 'PromoteTest', $username), $active, 'data-row write promotes to active version';
+
+        # Idempotent: a further write keeps it at the active version.
+        $reopened.store-input('Test::Module::a_var', '3');
+        is dataset-version($db, 'PromoteTest', $username), $active, 'further writes are idempotent';
+    }
+}
+
+done-testing;

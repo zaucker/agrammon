@@ -389,14 +389,28 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
         }
     }
 
+    # Reading is non-destructive: a dataset stored at a compatible (e.g. older
+    # or, with mutual compatibleVersions, newer) version is found WITHOUT
+    # promoting it. Promotion to the active version happens on write (see the
+    # mutating methods), so opening a dataset to view/reproduce never re-tags
+    # it. Cf. !ensure-version-match.
     method load {
-        self!ensure-version-match;
         self.with-db: -> $db {
             my $username = $!user.username;
-            my $results = $db.query(q:to/DATASET/, $username, $!name,  |self!variant);
+            my (Str $version, Str $gui, Str $model) = self!variant;
+            my @versions = ($version, |self!compatible-versions);
+            my $results = $db.query(q:to/DATASET/, $username, $!name, @versions, $gui, $model);
             SELECT data_var, data_val, data_instance_order, branches_data, data_comment
               FROM data_view LEFT JOIN branches ON (branches_var=data_id)
-             WHERE data_dataset=dataset_name2id($1,$2,$3,$4,$5)
+             WHERE data_dataset = (
+                   SELECT dataset_id FROM dataset
+                    WHERE dataset_pers         = pers_email2id($1)
+                      AND dataset_name         = $2
+                      AND dataset_version      = ANY($3)
+                      AND dataset_guivariant   = $4
+                      AND dataset_modelvariant = $5
+                    LIMIT 1
+                 )
                AND data_var not like '%::ignore'
              ORDER BY data_instance_order ASC, data_var
             DATASET
@@ -433,7 +447,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method store-comment($comment) {
-
+        self!ensure-version-match;
         my $username = $!user.username;
 
         self.with-db: -> $db {
@@ -510,6 +524,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method store-input-comment($var-name, $comment) {
+        self!ensure-version-match;
         my $instance;
         my $var = $var-name;
         if $var ~~ s/\[(.+)\]/[]/ {
@@ -593,6 +608,9 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method store-input($variable, $value, @branches?, @options?) {
+        # Promote-on-write: a data-row write claims the dataset for the active
+        # version (idempotent -> once per dataset per active version).
+        self!ensure-version-match;
         my $instance;
 
         my $var = $variable;
@@ -641,6 +659,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     # delete by (data_var, data_instance) pair.
     method delete-variables(@variables --> Int) {
         return 0 unless @variables;
+        self!ensure-version-match;
         my $username = $!user.username;
         my $deleted  = 0;
 
@@ -686,6 +705,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method delete-instance($variable-pattern, $instance --> Nil) {
+        self!ensure-version-match;
         my $username = $!user.username;
 
         self.with-db: -> $db {
@@ -702,6 +722,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method rename-instance($old-name, $new-name, $pattern --> Nil) {
+        self!ensure-version-match;
         my $username = $!user.username;
 
         self.with-db: -> $db {
@@ -730,6 +751,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method order-instances(@instances) {
+        self!ensure-version-match;
         my $username = $!user.username;
 
         self.with-db: -> $db {
@@ -756,6 +778,7 @@ class Agrammon::DB::Dataset does Agrammon::DB::Variant {
     }
 
     method store-branch-data(@vars, Str $instance, %options, @fractions) {
+        self!ensure-version-match;
         my $dataset-name = $!name;
 
         my @branch-variables;

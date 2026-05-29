@@ -207,6 +207,7 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
             var entry = e.getTarget().getUserData('versionEntry');
             if (!entry) return;
 
+            var self = this;
             if (this.__isOlder(entry.version, this.__activeVersion)) {
                 var prevActive = this.__activeVersion;
                 var dialog = new agrammon.ui.dialog.Confirm(
@@ -215,7 +216,7 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
                             prevActive, entry.version),
                     function () {
                         dialog.close();
-                        window.location.assign(entry.url);
+                        self.__applyVersion(entry);
                     },
                     this,
                     false
@@ -223,8 +224,29 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
                 dialog.open();
             }
             else {
-                window.location.assign(entry.url);
+                self.__applyVersion(entry);
             }
+        },
+
+        /**
+         * Record the selected model version in the session, then reload so
+         * datasets, the input form and computed outputs are resolved against
+         * it. A single backend instance now serves all versions, so this
+         * replaces the former navigation to a per-version backend URL.
+         *
+         * @param entry {Map} the picked version entry ({ version, ... })
+         */
+        __applyVersion: function(entry) {
+            this.__rpc.callAsync(function(result, exc) {
+                if (exc) {
+                    agrammon.ui.dialog.MsgBox.getInstance().error(
+                        qx.locale.Manager.tr("Error"),
+                        qx.locale.Manager.tr("Could not switch model version: %1", exc.message)
+                    );
+                    return;
+                }
+                window.location.reload();
+            }, 'set_version', { version: entry.version });
         },
 
         /**

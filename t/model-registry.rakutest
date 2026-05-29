@@ -1,0 +1,57 @@
+use v6;
+use Agrammon::Model;
+use Agrammon::ModelRegistry;
+use Test;
+
+plan 4;
+
+my $root = $*PROGRAM.parent.add('test-data/Models');
+
+# Inject a direct loader (no precompile cache) so this test does not depend on
+# the ~/.agrammon repo-chain machinery that load-model-using-cache needs.
+my $load-calls = 0;
+my &loader = sub ($model-dir, $module) {
+    $load-calls++;
+    my $m = Agrammon::Model.new(:path($model-dir));
+    $m.load($module);
+    $m;
+};
+
+my $default-model = Agrammon::Model.new(:path($root.add('run-test-multi')));
+$default-model.load('Test');
+
+my $registry = Agrammon::ModelRegistry.new(
+    :$default-model,
+    :default-version('run-test-multi'),
+    :versions-root($root),
+    :model-top('Test.nhd'),
+    :&loader,
+);
+
+subtest 'Default version returns the in-memory default model without loading' => {
+    is-deeply $registry.model-for('run-test-multi'), $default-model,
+        'exact default model object returned';
+    is $load-calls, 0, 'loader not invoked for the default version';
+}
+
+subtest 'Undefined / empty version falls back to the default model' => {
+    is-deeply $registry.model-for(Str), $default-model, 'undefined -> default';
+    is-deeply $registry.model-for(''),  $default-model, 'empty -> default';
+    is $load-calls, 0, 'still no loads';
+}
+
+subtest 'Other version is loaded via the loader' => {
+    my $other = $registry.model-for('run-test-multi-v2');
+    ok $other.defined, 'returns a model';
+    nok $other === $default-model, 'distinct from the default model';
+    is $load-calls, 1, 'loader invoked once';
+}
+
+subtest 'Loaded versions are cached' => {
+    my $first  = $registry.model-for('run-test-multi-v2');
+    my $second = $registry.model-for('run-test-multi-v2');
+    is-deeply $first, $second, 'same cached instance returned';
+    is $load-calls, 1, 'loader still invoked only once total';
+}
+
+done-testing;

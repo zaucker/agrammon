@@ -38,6 +38,11 @@ my $fake-store = mocked(Agrammon::Web::Service,
                                        :$include-filters, :$all-filters, :$compact-output, :$user {
             "Test results"
         },
+        compare-versions-for-rest => -> Str $simulation-name, Str $dataset-name, Str $csv-data, $type,
+                                       :$version-a, :$version-b, :$technical-file,
+                                       :$language, :$format, :$user {
+            '{"versionA":"6.5.2","versionB":"7.0.0","comparison":[]}'
+        },
         create-account => -> $email, $password, $firstname, $lastname, $org, $language, $role {
             $email
         },
@@ -228,6 +233,70 @@ subtest 'Run simulation' => {
             };
             check-mock $fake-store,
                 *.called('get-outputs-for-rest', times => 2);
+        }
+    }
+}
+
+sub make-compare-body(%fields?) {
+    [
+        :simulation('Test'),
+        :dataset('Hochrechnung'),
+        Cro::HTTP::Body::MultiPartFormData::Part.new(
+            headers => [
+                Cro::HTTP::Header.new(
+                    :name('Content-type'),
+                    :value('text/csv')
+                )
+            ],
+            :name('inputs'),
+            :filename('test.csv'),
+            :body-blob('some;test;data'.encode)
+        ),
+        :versionA('6.5.2'),
+        :versionB('7.0.0'),
+        |%fields
+    ]
+}
+
+subtest 'Compare versions' => {
+
+    subtest 'Required parameters' => {
+        test-service rest-api-routes($schema, $fake-store), :$fake-auth, {
+            test-given '/compare', {
+                test post(
+                    :content-type('multipart/form-data'),
+                    :body(make-compare-body(%{}))
+                ),
+                status => 200,
+            };
+            check-mock $fake-store,
+                *.called('compare-versions-for-rest', times => 1);
+        }
+    }
+
+    subtest 'Missing required version is rejected' => {
+        test-service rest-api-routes($schema, $fake-store), :$fake-auth, {
+            test-given '/compare', {
+                test post(
+                    :content-type('multipart/form-data'),
+                    :body([
+                        :simulation('Test'),
+                        :dataset('Hochrechnung'),
+                        Cro::HTTP::Body::MultiPartFormData::Part.new(
+                            headers => [
+                                Cro::HTTP::Header.new(:name('Content-type'), :value('text/csv'))
+                            ],
+                            :name('inputs'),
+                            :filename('test.csv'),
+                            :body-blob('some;test;data'.encode)
+                        ),
+                        :versionA('6.5.2'),
+                    ])
+                ),
+                status => 400,
+            };
+            check-mock $fake-store,
+                *.called('compare-versions-for-rest', times => 1);
         }
     }
 }

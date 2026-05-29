@@ -1,0 +1,54 @@
+use v6;
+# Register the model cache dir in the repo chain before any Agrammon::* load,
+# as load-model-using-cache (used by the ModelRegistry) requires; see
+# lib/Agrammon/ModelCache.rakumod for the 2026.04 compunit-identity gotcha.
+use lib %*ENV<HOME> ~ '/.agrammon';
+
+use Agrammon::Config;
+use Agrammon::Model;
+use Agrammon::Web::Service;
+use JSON::Fast;
+use Test;
+
+plan 1;
+
+my $root  = $*PROGRAM.parent.add('test-data/Models');
+my $model = Agrammon::Model.new(:path($root.add('run-test-multi')));
+$model.load('Test');
+
+my $cfg = Agrammon::Config.new(
+    model => %( version => 'run-test-multi', top => 'Test.nhd', variant => 'Base' ),
+    gui   => %( variant => 'Single' ),
+);
+
+my $ws = Agrammon::Web::Service.new(:$cfg, :$model);
+
+my $json = to-json %(
+    'Test'            => %( final_add => 10 ),
+    'Test::SubModule' => [
+        %( name => 'Monkey A', values => %( '' => %( monkeys => 42 ) ) ),
+        %( name => 'Monkey B', values => %( '' => %( monkeys => 15 ) ) ),
+        %( name => 'Monkey C', values => %( '' => %( monkeys => 98 ) ) ),
+    ],
+);
+
+subtest 'compare-versions-for-rest runs both versions and serializes a diff' => {
+    my $out = $ws.compare-versions-for-rest(
+        'sim', 'ds', $json, 'application/json',
+        :version-a('run-test-multi'), :version-b('run-test-multi-v2'),
+        :format('application/json'),
+    );
+    my %got = from-json($out);
+
+    is %got<versionA>, 'run-test-multi',    'versionA in result';
+    is %got<versionB>, 'run-test-multi-v2', 'versionB in result';
+
+    my $result = %got<comparison>.first(*.<key> eq 'Test::result');
+    is $result<status>, 'changed', 'top-level result changed across versions';
+    is $result<delta>,  310000,    'top-level result delta is correct';
+
+    my $sub = %got<comparison>.first(*.<key> eq 'Test::SubModule[Monkey A]::sub_result');
+    is $sub<status>, 'same', 'unchanged sub_result flagged same';
+}
+
+done-testing;

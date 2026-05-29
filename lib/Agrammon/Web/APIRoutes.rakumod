@@ -130,6 +130,32 @@ sub rest-api-routes (Str $schema, Agrammon::Web::Service $ws) is export {
             }
         }
 
+        operation 'compareVersions', -> APIUser $user, :$accept is header = 'application/json' {
+            request-body 'multipart/form-data' => -> (
+                :$simulation!, :$dataset!, :$inputs!,
+                :$versionA!, :$versionB!,
+                :$technical = '', :$language = 'de'
+            ) {
+                my $type = $inputs.content-type;
+                if not ($type eq 'application/json' or $type eq 'text/csv') {
+                    my $error = "Content type is '$type', must be 'application/json' or 'text/csv'";
+                    $accept eq 'application/json'
+                        ?? bad-request 'application/json', %( :$error )
+                        !! bad-request 'text/plain', $error ~ "\n";
+                }
+                else {
+                    my $input-data = $inputs.body-text;
+                    my $result = $ws.compare-versions-for-rest(
+                        ~$simulation, ~$dataset, $input-data, ~$type,
+                        :version-a(~$versionA), :version-b(~$versionB),
+                        :technical-file(~$technical), :language(~$language),
+                        :format($accept), :$user
+                    );
+                    content $accept eq 'text/csv' ?? 'text/csv' !! 'application/json', $result;
+                }
+            }
+        }
+
         operation 'uploadAccounts', -> APIUser $user {
             if !($user.is-admin || $user.is-support) {
                 forbidden 'application/json', %( error => 'Admin or support access required' );

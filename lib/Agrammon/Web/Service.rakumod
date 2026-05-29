@@ -14,7 +14,9 @@ use Agrammon::Documentation;
 use Agrammon::Email;
 use Agrammon::Model;
 use Agrammon::ModelCache;
+use Agrammon::ModelRegistry;
 use Agrammon::OutputsCache;
+use Agrammon::OutputFormatter::Compare;
 use Agrammon::OutputFormatter::CSV;
 use Agrammon::OutputFormatter::ExcelFast;
 use Agrammon::OutputFormatter::JSON;
@@ -33,6 +35,30 @@ class Agrammon::Web::Service {
     has %.technical-parameters;
     has Agrammon::UI::Web $.ui-web .= new(:$!model);
     has Agrammon::OutputsCache $!outputs-cache .= new;
+    has Agrammon::ModelRegistry $!model-registry;
+
+    #| Lazily-built registry that resolves model versions (other than the
+    #| deployment default) in-process. Used by the cross-version compare path.
+    method !model-registry(--> Agrammon::ModelRegistry) {
+        $!model-registry //= Agrammon::ModelRegistry.new(
+            default-model   => $!model,
+            default-version => $!cfg.model-version,
+            versions-root   => $!model.path.IO.parent,
+            model-top       => $!cfg.model-top,
+        );
+    }
+
+    #| Technical parameters for a given version. The deployment default reuses
+    #| the parameters loaded at startup unless an explicit file is requested.
+    #| technical.cfg is an optional override; a version without one runs on the
+    #| model's baked-in technical defaults, so a missing file is not an error.
+    method !technical-for(Str $version, $technical-file) {
+        my $is-default = !$version.defined || $version eq '' || $version eq $!cfg.model-version;
+        return %!technical-parameters if $is-default && !$technical-file;
+        my $dir  = $is-default ?? $!model.path !! $!model.path.IO.parent.add($version);
+        my $file = $technical-file || 'technical.cfg';
+        return $dir.IO.add($file).e ?? load-technical($dir, $file) !! %();
+    }
 
     #| return config hash as expected by Web GUI
     method get-cfg() {
@@ -329,7 +355,7 @@ class Agrammon::Web::Service {
         }
 
         $input.apply-defaults($model, %technical);
-        my $outputs = $!model.run(:$input, :%technical);
+        my $outputs = $model.run(:$input, :%technical);
 
         my @print-set = ($print-only).split(',') if $print-only;
         my $result;
@@ -337,26 +363,26 @@ class Agrammon::Web::Service {
             when 'text/csv' {
 #                die "CSV output including filters is not yet supported" if $include-filters;
                 $result = output-as-csv(
-                    $simulation-name, $dataset-name, $!model,
+                    $simulation-name, $dataset-name, $model,
                     $outputs, $language, @print-set, $include-filters, :$all-filters
                 ) ~ "\n";
             }
             when 'application/json' {
                 $result = output-as-json(
-                    $!model, $outputs, $language, @print-set, $include-filters, :$all-filters,
+                    $model, $outputs, $language, @print-set, $include-filters, :$all-filters,
                     :compact-output( ($compact-output // '') eq 'true')
                 );
             }
             when 'text/plain' {
                 $result = output-as-text(
-                    $!model, $outputs, $language, @print-set, $include-filters, :$all-filters
+                    $model, $outputs, $language, @print-set, $include-filters, :$all-filters
                 ) ~ "\n";
             }
             when 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' {
                 my $reports = self.get-input-variables<reports>;
                 $result = input-output-as-excel(
                     $!cfg, $user, $dataset-name,
-                     $!model, $outputs,
+                     $model, $outputs,
                      $input,
                      $reports,
                      $language,
@@ -367,6 +393,43 @@ class Agrammon::Web::Service {
         }
 
         return $result;
+    }
+
+    #| Run the same uploaded inputs through two model versions (loaded
+    #| in-process via the registry) and return a per-output diff as JSON or CSV.
+    method compare-versions-for-rest(
+        Str $simulation-name, Str $dataset-name, $input-data, Str $type,
+        Str :$version-a!, Str :$version-b!, :$technical-file,
+        :$language = 'de', :$format = 'application/json', :$user
+    ) {
+        my $data-source = do given $type {
+            when 'text/csv'         { Agrammon::DataSource::CSV.new }
+            when 'application/json' { Agrammon::DataSource::JSON.new }
+            default { die "Input format '$type' not supported"; }
+        }
+
+        my $registry = self!model-registry;
+        my $model-a  = $registry.model-for($version-a);
+        my $model-b  = $registry.model-for($version-b);
+
+        my %tech-a = self!technical-for($version-a, $technical-file);
+        my %tech-b = self!technical-for($version-b, $technical-file);
+
+        # Parse inputs once per version: apply-defaults mutates the input
+        # object, so a shared copy would leak version A's defaults into B's run.
+        my $input-a = $data-source.load($simulation-name, $dataset-name, $input-data);
+        my $input-b = $data-source.load($simulation-name, $dataset-name, $input-data);
+        $input-a.apply-defaults($model-a, %tech-a);
+        $input-b.apply-defaults($model-b, %tech-b);
+
+        my $out-a = $model-a.run(:input($input-a), technical => %tech-a);
+        my $out-b = $model-b.run(:input($input-b), technical => %tech-b);
+
+        my @diff = compare-outputs($out-a, $out-b);
+
+        return $format eq 'text/csv'
+            ?? compare-as-csv(@diff, :$version-a, :$version-b)
+            !! compare-as-json(@diff, :$version-a, :$version-b);
     }
 
     method get-output-variables(Agrammon::Web::SessionUser $user, Str $dataset-name) {

@@ -175,6 +175,47 @@ paths:
                         text/plain:
                             schema:
                                 description: text formatted
+    /compare:
+        post:
+            summary: Run the same inputs through two model versions and return a diff
+            operationId: compareVersions
+            requestBody:
+                required: true
+                content:
+                    multipart/form-data:
+                        schema:
+                            $ref: "#/components/schemas/Compare"
+                        encoding:
+                            inputs:
+                                contentType: text/csv
+            responses:
+                '200':
+                    description: Per-output comparison of the two versions.
+                    content:
+                        application/json:
+                            schema:
+                                description: JSON formatted comparison
+                        text/csv:
+                            schema:
+                                description: CSV formatted comparison
+                '400':
+                    description: Invalid request.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Error"
+                        text/plain:
+                            schema:
+                                description: text formatted
+                '401':
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Error"
+                        text/plain:
+                            schema:
+                                description: text formatted
     /upload_accounts:
         post:
             summary: Bulk create user accounts from CSV (admin and support only)
@@ -282,6 +323,39 @@ components:
                     enum:
                         - 'true'
                         - 'false'
+        Compare:
+            type: object
+            required:
+                - simulation
+                - dataset
+                - inputs
+                - versionA
+                - versionB
+            properties:
+                simulation:
+                    description: Comment to be included in the output.
+                    type: string
+                dataset:
+                    description: Another comment to be included in the output.
+                    type: string
+                inputs:
+                    description: Input data as CSV string or JSON
+                technical:
+                    description: filename of the technical file to use; defaults to `technical.cfg`
+                    type: string
+                versionA:
+                    type: string
+                    description: First model version to run the inputs through.
+                versionB:
+                    type: string
+                    description: Second model version to run the inputs through.
+                language:
+                    type: string
+                    description: output labels; defaults to `de`
+                    enum:
+                        - de
+                        - en
+                        - fr
         Error:
             required:
                 - error

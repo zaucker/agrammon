@@ -58,6 +58,16 @@ qx.Class.define('agrammon.ui.dialog.Confirm', {
         buttonRow.add(btnOK);
         this.add(buttonRow);
 
+        // qxObjectIds for testing. Register BEFORE open(): the
+        // data-qx-object-id DOM attribute is materialized when each widget's
+        // element is first rendered (on open), reading the id that is set at
+        // that moment. Registering later (e.g. on 'appear') is too late — the
+        // buttons have already rendered without the attribute.
+        this.addOwnedQxObject(btnOK, "OkButton");
+        if (!infoOnly) {
+            this.addOwnedQxObject(btnCancel, "CancelButton");
+        }
+
         this.addListener('disappear', () => {
             this.destroy();
         }, this);
@@ -69,14 +79,6 @@ qx.Class.define('agrammon.ui.dialog.Confirm', {
             else {
                 btnOK.focus();
             }
-        }, this);
-
-        this.addListenerOnce("appear", () => {
-            this.addOwnedQxObject(btnOK, "OkButton");
-            this.addOwnedQxObject(btnCancel, "CancelButton");
-            this.debug('ConfirmDialogID=', qx.core.Id.getAbsoluteIdOf(this));
-            this.debug('ConfirmOkButtonID=', qx.core.Id.getAbsoluteIdOf(btnOK));
-            this.debug('ConfirmCancelButtonID=', qx.core.Id.getAbsoluteIdOf(btnCancel));
         }, this);
 
         this.addListenerOnce("resize", () => {

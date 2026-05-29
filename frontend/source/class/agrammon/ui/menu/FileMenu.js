@@ -177,18 +177,17 @@ qx.Class.define('agrammon.ui.menu.FileMenu', {
         var logoutButton =
             new qx.ui.menu.Button(this.tr("Logout"), null, logoutCommand);
 
-        // qxObjectIds for testing
-        this.addListenerOnce('appear', () => {
-            this.addOwnedQxObject(newButton, "NewDatasetButton");
-            this.addOwnedQxObject(cloneButton, "CloneDatasetButton");
-            this.addOwnedQxObject(setReferenceButton, "SetReferenceButton");
-            this.addOwnedQxObject(clearReferenceButton, "ClearReferenceButton");
-            this.addOwnedQxObject(manageButton, "ManageDatasetsButton");
-            this.addOwnedQxObject(logoutButton, "LogoutButton");
-            this.debug('fileMenuID=', qx.core.Id.getAbsoluteIdOf(this));
-            this.debug('logoutButtonID=', qx.core.Id.getAbsoluteIdOf(newButton));
-            this.debug('logoutButtonID=', qx.core.Id.getAbsoluteIdOf(logoutButton));
-        }, this);
+        // qxObjectIds for testing. Register BEFORE the menu first opens: the
+        // data-qx-object-id DOM attribute is materialized when each button's
+        // element is first rendered (on menu open), reading the id set at that
+        // moment. Registering on 'appear' is too late — the buttons have
+        // already rendered without the attribute.
+        this.addOwnedQxObject(newButton, "NewDatasetButton");
+        this.addOwnedQxObject(cloneButton, "CloneDatasetButton");
+        this.addOwnedQxObject(setReferenceButton, "SetReferenceButton");
+        this.addOwnedQxObject(clearReferenceButton, "ClearReferenceButton");
+        this.addOwnedQxObject(manageButton, "ManageDatasetsButton");
+        this.addOwnedQxObject(logoutButton, "LogoutButton");
 
         this.add(newButton);
         this.add(connectButton);

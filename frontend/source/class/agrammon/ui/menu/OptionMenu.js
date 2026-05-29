@@ -54,6 +54,11 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
         versionButton.exclude();
         this.__versionMenu = versionMenu;
         this.__versionButton = versionButton;
+        // qxObjectIds for testing. The menu owns the button ("VersionButton")
+        // and the submenu ("Versions"); the per-version entries are registered
+        // in setVersions() once the configured Versions block is known.
+        this.addOwnedQxObject(versionButton, "VersionButton");
+        this.addOwnedQxObject(versionMenu, "Versions");
 
         var passwordDialog =
             new qx.ui.window.Window(this.tr("Changing password for ")
@@ -199,6 +204,9 @@ qx.Class.define('agrammon.ui.menu.OptionMenu', {
                     btn.addListener('execute', this.__onVersionPick, this);
                 }
                 this.__versionMenu.add(btn);
+                // Stable qxObjectId per entry, keyed by the model version
+                // string (e.g. Menu/Options/Versions/6.5.2) for e2e tests.
+                this.__versionMenu.addOwnedQxObject(btn, v.version);
             }
             this.__versionButton.show();
         },

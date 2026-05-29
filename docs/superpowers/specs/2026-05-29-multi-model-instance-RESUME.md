@@ -65,24 +65,42 @@ list, the input form, reads, computed outputs, and is the promote target.
   NOT survive — restart it. Default model loads ~30–60s; first switch to 6.5.2
   triggers a cold in-process load of that version (also ~30–60s).
 
+## Done since this snapshot
+
+**Playwright e2e for the version selector (task #7) — DONE, browser-verified.**
+- Harness moved `TODO/test/playwright/` → **`test/playwright/`**; upgraded
+  `@playwright/test` 1.16.3 → 1.60 (1.16 broke under modern Chromium + strict
+  mode). Root `playwright.config.js` (was nested under `tests/`, where
+  Playwright never auto-loads it): `headless: true`, `baseURL`
+  (`AGRAMMON_URL`, default `:20002`), generous cold-load timeouts (test 180s /
+  expect 90s), serial.
+- `tests/agrammonTesting.js`: `startAgrammon` now uses `baseURL` (was a
+  hard-coded `:20000`) and is awaited; added env-configurable `login` +
+  `closeDatasets` helpers (defaults `test@agrammon.ch` / `agrammon` — the
+  seeded dev user; the doc's `fritz/test12` does not exist on the dev DB).
+  Fixed a strict-mode crash (implicit-global `qtc`). Other specs refactored to
+  the helpers; `datasets`/`input` still need seeded datasets (out of scope).
+- New `tests/version-switch.spec.js`: login → close Datasets → Options → "Set
+  model version ..." → 6.5.2 → downgrade-confirm OK → reload → asserts
+  `Info.getVersion()` polls 7.0.0 (baseline, **fresh session = newest**) then
+  6.5.2 after reload (**session persisted**), and the submenu marks 6.5.2
+  disabled / 7.0.0 enabled. Green warm (~8s) and survives cold load.
+- **Frontend object-ids added/fixed** (all needed for stable selectors; source
+  target only): `MainMenu` registers `OptionsButton` + `Options`; `OptionMenu`
+  registers `VersionButton` + `Versions` + per-version entries
+  (`Menu/Options/Versions/<ver>`). Fixed a latent bug shared by `Confirm`
+  (`Confirm/OkButton`) and `FileMenu` (`Menu/File/LogoutButton`): both
+  registered ids in an `appear` listener, which fires *after* the widget
+  renders, so `data-qx-object-id` was never materialized. Moved registration
+  before first render. **Requires `npx qx compile --target=source` + a server
+  restart** to take effect. (Discovered the `datasets`/`loginLogout` specs were
+  already broken by this same bug.)
+
+Backend sanity also confirmed: anonymous `get_cfg` → `7.0.0` + versions list.
+
 ## Next steps (not done)
 
-1. **Playwright e2e for the version selector** (the remaining task #7).
-   - Harness: `TODO/test/playwright/` (`@playwright/test` + `tests/qx.js`
-     `qi/qI/qtr` locators, `tests/agrammonTesting.js`). `playwright.config.js`
-     has `headless: false` → set `true` for headless/CI runs here.
-   - Flow: start `./runSingle7.sh`; log in (try `fritz.zaucker@oetiker.ch /
-     test12` on the dev DB — verify the login exists); open the Options menu →
-     "Set model version ..." submenu → pick `6.5.2` → accept the downgrade
-     dialog → expect a reload and the active version now `6.5.2` (e.g. menu
-     title / a fresh `get_cfg`). Use generous timeouts for the cold load.
-   - Add spec at `TODO/test/playwright/tests/version-switch.spec.js`.
-   - **Not yet run in a browser** — do not claim the UI works until it is.
-2. **Faster backend sanity (optional)**: with the server up, `get_cfg`
-   (anonymous session) should report `version: 7.0.0` + the versions list;
-   then auth for a session cookie, `POST /set_version {version:'6.5.2'}`, and a
-   second `get_cfg` should report `6.5.2`.
-3. **Consistency follow-up**: symlinks are interim. The agreed direction is
+1. **Consistency follow-up**: symlinks are interim. The agreed direction is
    consistent version-named model directories — eventually rename
    `version6.5.2 → 6.5.2` etc. and update `runSingle*.sh` /
    `etc/agrammon.single*.yaml` CLI model args (currently `version7.0.0/End.nhd`).
@@ -92,7 +110,8 @@ list, the input form, reads, computed outputs, and is the promote target.
 
 - **Session persistence**: `set_version` mutates the `SessionUser`; relies on
   `Cro::HTTP::Session::Pg` re-serializing on mutation (same path as `auth`).
-  Confirm in the e2e that the selection survives the reload.
+  **Confirmed** by `version-switch.spec.js`: the selection survives the reload
+  (the post-reload `get_cfg` reports 6.5.2 with nothing carried client-side).
 - **compatibleVersions direction**: `single7.yaml` declares `[6.5.2]` only.
   Mutual compat (memory: two-instance setup had both directions) may be wanted
   so reproduce works in both directions; confirm intended direction.

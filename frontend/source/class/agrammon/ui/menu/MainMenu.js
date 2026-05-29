@@ -34,6 +34,8 @@ qx.Class.define('agrammon.ui.menu.MainMenu', {
         this.__optionMenu = optionMenu;
         var optionButton = new qx.ui.menubar.Button(this.tr("Options"));
         optionButton.setMenu(optionMenu);
+        this.addOwnedQxObject(optionButton, "OptionsButton");
+        this.addOwnedQxObject(optionMenu, "Options");
 
         var adminMenu = new agrammon.ui.menu.AdminMenu();
         this.__adminMenu = adminMenu;

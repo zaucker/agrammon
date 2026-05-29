@@ -6,6 +6,14 @@ use Agrammon::DB::User;
 class Agrammon::Web::SessionUser is Agrammon::DB::User does Cro::HTTP::Auth {
     has Bool $.logged-in = False;
     has Str $.sudo-username;
+    #| The model version the user is currently working in (GUI version
+    #| selector). Undefined means "use the deployment default"; resolved by
+    #| the web service. Persisted across requests via to-json/from-json.
+    has Str $.working-version;
+
+    method set-working-version(Str $version --> Nil) {
+        $!working-version = $version;
+    }
 
     method auth($username, $password, $sudo-username, $cfg) {
         if $sudo-username {
@@ -49,11 +57,15 @@ class Agrammon::Web::SessionUser is Agrammon::DB::User does Cro::HTTP::Auth {
 
     # Add what's needed to be persisted to database
     method to-json() {
-        { :$!logged-in, :$.username, |(:$!sudo-username if $!sudo-username) }
+        {
+            :$!logged-in, :$.username,
+            |(:$!sudo-username   if $!sudo-username),
+            |(:$!working-version if $!working-version),
+        }
     }
 
-    method from-json((:$logged-in = False, :$username = Str, :$sudo-username = Str)) {
-        self.new(:$logged-in, :$username, :$sudo-username).load
+    method from-json((:$logged-in = False, :$username = Str, :$sudo-username = Str, :$working-version = Str)) {
+        self.new(:$logged-in, :$username, :$sudo-username, :$working-version).load
     }
 
 }

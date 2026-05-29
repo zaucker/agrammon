@@ -1,0 +1,34 @@
+use v6;
+use Agrammon::Web::SessionUser;
+use Test;
+
+# DB-free: exercises only the working-version field + its (de)serialization,
+# which the GUI version selector persists in the session.
+
+plan 4;
+
+subtest 'working-version is undefined by default' => {
+    my $u = Agrammon::Web::SessionUser.new(:username<x>);
+    nok $u.working-version.defined, 'no working version until one is chosen';
+}
+
+subtest 'working-version is settable at construction and serialized' => {
+    my $u = Agrammon::Web::SessionUser.new(:username<x>, :working-version('7.0.0'));
+    is $u.working-version, '7.0.0', 'accessor returns it';
+    my %j = $u.to-json;
+    is %j<working-version>, '7.0.0', 'included in to-json';
+}
+
+subtest 'to-json omits working-version when unset' => {
+    my $u = Agrammon::Web::SessionUser.new(:username<x>);
+    my %j = $u.to-json;
+    nok %j<working-version>:exists, 'absent from to-json when not set';
+}
+
+subtest 'set-working-version mutates the session user' => {
+    my $u = Agrammon::Web::SessionUser.new(:username<x>);
+    $u.set-working-version('6.5.2');
+    is $u.working-version, '6.5.2', 'updated in place';
+}
+
+done-testing;

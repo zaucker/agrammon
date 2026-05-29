@@ -1,9 +1,10 @@
 use v6;
 use Agrammon::Model;
 use Agrammon::ModelRegistry;
+use Agrammon::UI::Web;
 use Test;
 
-plan 4;
+plan 5;
 
 my $root = $*PROGRAM.parent.add('test-data/Models');
 
@@ -52,6 +53,14 @@ subtest 'Loaded versions are cached' => {
     my $second = $registry.model-for('run-test-multi-v2');
     is-deeply $first, $second, 'same cached instance returned';
     is $load-calls, 1, 'loader still invoked only once total';
+}
+
+subtest 'ui-web-for returns a UI::Web bound to the version model, cached' => {
+    my $ui = $registry.ui-web-for('run-test-multi-v2');
+    isa-ok $ui, Agrammon::UI::Web, 'is a UI::Web';
+    ok $ui.model === $registry.model-for('run-test-multi-v2'),
+        'bound to the same (cached) version model';
+    ok $registry.ui-web-for('run-test-multi-v2') === $ui, 'ui-web is itself cached';
 }
 
 done-testing;

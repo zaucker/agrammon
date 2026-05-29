@@ -508,9 +508,25 @@ sub dataset-routes(Agrammon::Web::Service $ws) {
 sub application-routes(Agrammon::Web::Service $ws) {
     route {
         # working
-        post -> 'get_cfg' {
-            my %cfg = $ws.get-cfg;
+        post -> Agrammon::Web::SessionUser $user, 'get_cfg' {
+            my %cfg = $ws.get-cfg($user);
             content 'application/json', %cfg;
+        }
+
+        # In-instance model version switch: record the user's selected version
+        # in the session. Subsequent requests resolve datasets, the input form
+        # and computed outputs against it.
+        post -> Agrammon::Web::SessionUser $user, 'set_version' {
+            request-body -> (:$version!) {
+                my $active = $ws.set-version($user, $version);
+                content 'application/json', %( :version($active) );
+                CATCH {
+                    default {
+                        .note;
+                        bad-request 'application/json', %( error => .message );
+                    }
+                }
+            }
         }
 
         # TODO: implement news in auth()

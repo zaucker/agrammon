@@ -84,8 +84,10 @@ class Agrammon::Web::Service {
         self!model-registry.ui-web-for(self!active-version($user));
     }
 
-    #| return config hash as expected by Web GUI
-    method get-cfg() {
+    #| return config hash as expected by Web GUI. When a session user is given,
+    #| `version` reflects their active (selected) version so the GUI version
+    #| selector can highlight it; without a user it is the deployment default.
+    method get-cfg(Agrammon::Web::SessionUser $user?) {
         my %gui   = $!cfg.gui;
         my %model = $!cfg.model;
         my %cfg = (
@@ -93,13 +95,23 @@ class Agrammon::Web::Service {
             modelVariant => %model<variant>,
             title        => %gui<title>,
             variant      => %model<variant>,
-            version      => %model<version>,
+            version      => ($user.defined ?? self!active-version($user) !! %model<version>),
             guiVersion   => $!cfg.gui-version,
             submission   => %gui<submission>,
             baseUrl      => %gui<baseUrl>,
             versions     => $!cfg.versions,
         );
         return %cfg;
+    }
+
+    #| Set the user's active (selected) version for in-instance version
+    #| switching. Validated against the configured versions; persisted in the
+    #| session. Returns the active version actually in effect.
+    method set-version(Agrammon::Web::SessionUser $user, Str $version --> Str) {
+        my @available = ($!cfg.model-version, |$!cfg.versions.map(*<version>)).grep(*.defined);
+        die "Unknown model version '$version'" unless $version (elem) @available;
+        $user.set-working-version($version);
+        return self!active-version($user);
     }
 
     #| return list of datasets as expected by Web GUI

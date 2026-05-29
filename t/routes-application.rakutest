@@ -10,7 +10,7 @@ use Cro::HTTP::Test;
 use Test::Mock;
 use Test;
 
-plan 16;
+plan 17;
 
 # routing tests related to application logic
 
@@ -31,7 +31,8 @@ my $fake-store = mocked(Agrammon::Web::Service,
     returning => {
     },
     overriding => {
-        get-cfg => -> { %( :title('Agrammon'), :version('SHL'), :baseUrl('/') ) },
+        get-cfg => -> $user? { %( :title('Agrammon'), :version('SHL'), :baseUrl('/') ) },
+        set-version => -> $user, $version { $version },
         logout  => %( :role("user"), :sudoUser(Any), :username("username")),
         get-input-variables => {
             %(
@@ -69,8 +70,8 @@ my $fake-store = mocked(Agrammon::Web::Service,
     }
 );
 
-subtest 'Get configuration without login' => {
-    test-service routes($fake-store), {
+subtest 'Get configuration (anonymous session)' => {
+    test-service routes($fake-store), :$fake-auth, {
         test post('/get_cfg'),
             status => 200,
             json => { title => 'Agrammon', version => 'SHL', baseUrl => '/' };
@@ -86,6 +87,18 @@ subtest 'Get configuration with login' => {
             json => { title => 'Agrammon', version => 'SHL', baseUrl => '/' };
         check-mock $fake-store,
             *.called('get-cfg', times => 2);
+    }
+}
+
+subtest 'Set model version' => {
+    test-service routes($fake-store), :$fake-auth, {
+        test-given '/set_version', {
+            test post(json => { version => '6.5.2' }),
+                status => 200,
+                json => { version => '6.5.2' };
+        };
+        check-mock $fake-store,
+            *.called('set-version', times => 1);
     }
 }
 
